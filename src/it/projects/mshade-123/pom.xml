@@ -32,9 +32,9 @@ under the License.
   <dependencies>
 
     <dependency>
-      <groupId>commons-lang</groupId>
-      <artifactId>commons-lang</artifactId>
-      <version>2.6</version>
+      <groupId>org.apache.maven.its.shade.mshade123</groupId>
+      <artifactId>mshade-123-lib</artifactId>
+      <version>1.0</version>
       <scope>compile</scope>
     </dependency>
   </dependencies>
@@ -80,7 +80,7 @@ under the License.
           <minimizeJar>true</minimizeJar>
           <artifactSet>
             <includes>
-              <include>commons-lang:commons-lang</include>
+              <include>org.apache.maven.its.shade.mshade123:mshade-123-lib</include>
             </includes>
           </artifactSet>
           <relocations>
