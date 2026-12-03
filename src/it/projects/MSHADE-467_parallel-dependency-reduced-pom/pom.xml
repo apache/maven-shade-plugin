@@ -35,120 +35,64 @@ under the License.
 
     <dependencies>
         <dependency>
-            <groupId>org.apache.commons</groupId>
-            <artifactId>commons-vfs2</artifactId>
-            <version>2.9.0</version>
+            <groupId>org.apache.maven.its.shade.parallel</groupId>
+            <artifactId>lib-1</artifactId>
+            <version>1.0</version>
             <exclusions>
                 <exclusion>
-                    <groupId>commons-logging</groupId>
-                    <artifactId>commons-logging</artifactId>
-                </exclusion>
-                <exclusion>
-                    <groupId>org.apache.hadoop</groupId>
-                    <artifactId>*</artifactId>
+                    <groupId>org.apache.maven.its.shade.parallel</groupId>
+                    <artifactId>lib-1-extra</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
-            <groupId>com.vividsolutions</groupId>
-            <artifactId>jts</artifactId>
-            <version>1.13</version>
+            <groupId>org.apache.maven.its.shade.parallel</groupId>
+            <artifactId>lib-2</artifactId>
+            <version>1.0</version>
             <exclusions>
                 <exclusion>
-                    <groupId>xercesImpl</groupId>
-                    <artifactId>xerces</artifactId>
+                    <groupId>org.apache.maven.its.shade.parallel</groupId>
+                    <artifactId>lib-2-extra</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
-            <groupId>com.itextpdf</groupId>
-            <artifactId>itextpdf</artifactId>
-            <version>5.5.13.3</version>
+            <groupId>org.apache.maven.its.shade.parallel</groupId>
+            <artifactId>lib-3</artifactId>
+            <version>1.0</version>
             <exclusions>
                 <exclusion>
-                    <groupId>*</groupId>
-                    <artifactId>*</artifactId>
+                    <groupId>org.apache.maven.its.shade.parallel</groupId>
+                    <artifactId>lib-3-extra</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
-            <groupId>org.apache.xmlgraphics</groupId>
-            <artifactId>batik-swing</artifactId>
-            <version>1.17</version>
+            <groupId>org.apache.maven.its.shade.parallel</groupId>
+            <artifactId>lib-4</artifactId>
+            <version>1.0</version>
             <exclusions>
                 <exclusion>
-                    <groupId>xml-apis</groupId>
-                    <artifactId>xml-apis</artifactId>
-                </exclusion>
-                <exclusion>
-                    <groupId>org.apache.xmlgraphics</groupId>
-                    <artifactId>batik-ext</artifactId>
+                    <groupId>org.apache.maven.its.shade.parallel</groupId>
+                    <artifactId>lib-4-extra</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
-            <groupId>org.apache.xmlgraphics</groupId>
-            <artifactId>batik-dom</artifactId>
-            <version>1.17</version>
+            <groupId>org.apache.maven.its.shade.parallel</groupId>
+            <artifactId>lib-5</artifactId>
+            <version>1.0</version>
             <exclusions>
                 <exclusion>
-                    <groupId>xerces</groupId>
-                    <artifactId>xercesImpl</artifactId>
+                    <groupId>org.apache.maven.its.shade.parallel</groupId>
+                    <artifactId>lib-5-extra</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
-            <groupId>org.apache.xmlgraphics</groupId>
-            <artifactId>batik-transcoder</artifactId>
-            <version>1.17</version>
-            <exclusions>
-                <exclusion>
-                    <groupId>*</groupId>
-                    <artifactId>org.apache.avalon</artifactId>
-                </exclusion>
-                <exclusion>
-                    <groupId>org.apache.xmlgraphics</groupId>
-                    <artifactId>fop</artifactId>
-                </exclusion>
-            </exclusions>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
-            <version>2.7.18</version>
-            <scope>test</scope>
-            <exclusions>
-                <exclusion>
-                    <groupId>org.junit.jupiter</groupId>
-                    <artifactId>junit-jupiter</artifactId>
-                </exclusion>
-            </exclusions>
-        </dependency>
-        <dependency>
-            <groupId>io.grpc</groupId>
-            <artifactId>grpc-core</artifactId>
-            <version>1.58.0</version>
-        </dependency>
-        <dependency>
-            <groupId>io.micrometer</groupId>
-            <artifactId>micrometer-registry-stackdriver</artifactId>
-            <version>1.9.16</version>
-            <exclusions>
-                <exclusion>
-                    <groupId>javax.annotation</groupId>
-                    <artifactId>javax.annotation-api</artifactId>
-                </exclusion>
-            </exclusions>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot</artifactId>
-            <version>2.7.18</version>
-        </dependency>
-        <dependency>
-            <groupId>org.slf4j</groupId>
-            <artifactId>slf4j-simple</artifactId>
-            <version>1.7.36</version>
+            <groupId>org.apache.maven.its.shade.parallel</groupId>
+            <artifactId>shaded</artifactId>
+            <version>1.0</version>
         </dependency>
     </dependencies>
 
@@ -173,7 +117,7 @@ under the License.
                             <configuration>
                                 <artifactSet>
                                     <includes>
-                                        <include>org.springframework.boot:*</include>
+                                        <include>org.apache.maven.its.shade.parallel:shaded</include>
                                     </includes>
                                 </artifactSet>
                             </configuration>
