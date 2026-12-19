@@ -1037,7 +1037,7 @@ public class ShadeMojo extends AbstractMojo {
     }
 
     /**
-     * Backs up {@code fileToBackup} as {@code original-<destFile.getName()>} in {@link #outputDirectory}, then
+     * Backs up {@code fileToBackup} as {@code original-<destFile.getName()>} beside the file being backed up, then
      * moves {@code newFile} onto {@code destFile}. {@code fileToBackup} and {@code destFile} are the same file in
      * the common case, but differ when the pre-shade artifact does not already live at the location the shaded
      * artifact belongs at, e.g. when {@link #outputDirectory} differs from the default build directory.
@@ -1045,7 +1045,7 @@ public class ShadeMojo extends AbstractMojo {
     private void replaceFile(File destFile, File fileToBackup, File newFile) throws MojoExecutionException {
         getLog().debug("Replacing " + destFile + " with " + newFile);
 
-        File origFile = new File(outputDirectory, "original-" + destFile.getName());
+        File origFile = new File(fileToBackup.getAbsoluteFile().getParentFile(), "original-" + destFile.getName());
         if (fileToBackup.exists() && !fileToBackup.renameTo(origFile)) {
             // try a gc to see if an unclosed stream needs garbage collecting
             System.gc();
