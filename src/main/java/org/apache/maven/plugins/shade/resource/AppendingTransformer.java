@@ -81,7 +81,7 @@ public class AppendingTransformer extends AbstractCompatibilityTransformer {
 
     static class LastByteByteArrayOutputStream extends ByteArrayOutputStream {
 
-        synchronized int lastByte() {
+        int lastByte() {
             return count == 0 ? -1 : buf[count - 1] & 0xff;
         }
     }
