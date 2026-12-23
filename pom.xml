@@ -85,6 +85,8 @@
     <asmVersion>9.11.1</asmVersion>
     <slf4j.version>1.7.36</slf4j.version>
     <project.build.outputTimestamp>2026-03-02T10:52:20Z</project.build.outputTimestamp>
+    <!-- each IT forks its own Maven; override with -Dinvoker.parallelThreads=N -->
+    <invoker.parallelThreads>0.75C</invoker.parallelThreads>
   </properties>
 
   <dependencies>
@@ -310,6 +312,7 @@
                 <goal>package</goal>
               </goals>
               <showErrors>true</showErrors>
+              <mavenOpts>-XX:TieredStopAtLevel=1 -XX:+UseSerialGC</mavenOpts>
               <projectsDirectory>src/it/projects</projectsDirectory>
               <settingsFile>src/it/mrm/settings.xml</settingsFile>
               <extraArtifacts>
