@@ -76,6 +76,7 @@ import org.eclipse.aether.repository.LocalRepository;
 import org.eclipse.aether.resolution.ArtifactRequest;
 import org.eclipse.aether.resolution.ArtifactResult;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static java.util.Arrays.asList;
 import static java.util.Collections.singletonList;
@@ -432,15 +433,13 @@ class ShadeMojoTest {
 
     /**
      * Reproduces MSHADE-354: when the pre-shade artifact does not already live where the shaded artifact belongs
-     * (e.g. {@code outputDirectory} differs from the default build directory), {@code replaceFile} must still move
-     * the shaded content to the configured destination and back up the pre-shade content there, rather than
-     * leaving the shaded jar behind in the pre-shade artifact's original directory.
+     * (e.g. {@code outputDirectory} differs from the default build directory), {@code replaceFile} must move the
+     * shaded content to the configured destination and leave the pre-shade backup beside the original artifact.
      */
     @Test
-    void testReplaceFileMovesShadedJarAcrossDirectories() throws Exception {
+    void testReplaceFileMovesShadedJarAcrossDirectories(@TempDir File baseDir) throws Exception {
         ShadeMojo mojo = new ShadeMojo();
 
-        File baseDir = new File(getBasedir(), "target/testReplaceFileMovesShadedJarAcrossDirectories");
         File buildDirectory = new File(baseDir, "build");
         File outputDirectory = new File(baseDir, "custom");
         buildDirectory.mkdirs();
@@ -464,9 +463,30 @@ class ShadeMojoTest {
         assertTrue(destFile.exists(), "the shaded artifact must land in the configured outputDirectory");
         assertEquals("shaded", new String(Files.readAllBytes(destFile.toPath()), StandardCharsets.UTF_8));
 
-        File backup = new File(outputDirectory, "original-app-1.0.jar");
-        assertTrue(backup.exists(), "the pre-shade artifact must be preserved in outputDirectory");
+        File backup = new File(buildDirectory, "original-app-1.0.jar");
+        assertTrue(backup.exists(), "the pre-shade artifact must be backed up beside its original file");
         assertEquals("original", new String(Files.readAllBytes(backup.toPath()), StandardCharsets.UTF_8));
+        assertFalse(new File(outputDirectory, "original-app-1.0.jar").exists());
+    }
+
+    @Test
+    void testReplaceFilePreservesBackupInSameDirectory(@TempDir File outputDirectory) throws Exception {
+        ShadeMojo mojo = new ShadeMojo();
+        setVariableValueToObject(mojo, "outputDirectory", outputDirectory);
+
+        File originalArtifact = new File(outputDirectory, "app-1.0.jar");
+        Files.write(originalArtifact.toPath(), "original".getBytes(StandardCharsets.UTF_8));
+        File shadedJar = new File(outputDirectory, "app-1.0-shaded.jar");
+        Files.write(shadedJar.toPath(), "shaded".getBytes(StandardCharsets.UTF_8));
+
+        Method replaceFile = ShadeMojo.class.getDeclaredMethod("replaceFile", File.class, File.class);
+        replaceFile.setAccessible(true);
+        replaceFile.invoke(mojo, originalArtifact, shadedJar);
+
+        assertEquals("shaded", new String(Files.readAllBytes(originalArtifact.toPath()), StandardCharsets.UTF_8));
+        File backup = new File(outputDirectory, "original-app-1.0.jar");
+        assertEquals("original", new String(Files.readAllBytes(backup.toPath()), StandardCharsets.UTF_8));
+        assertFalse(shadedJar.exists());
     }
 
     /**
