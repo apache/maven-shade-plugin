@@ -78,6 +78,8 @@ under the License.
                   <artifact>junit:junit</artifact>
                   <includes>
                     <include>junit/framework/**</include>
+                    <include>junit/extensions/TestDecorator.class</include>
+                    <include>junit/extensions/RepeatedTest.class</include>
                     <include>junit/awtui/**</include>
                     <include>junit/runner/**/*.properties</include>
                     <include>junit/runner/**/*.gif</include>
