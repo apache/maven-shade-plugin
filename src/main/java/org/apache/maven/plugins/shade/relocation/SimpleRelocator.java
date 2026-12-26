@@ -22,7 +22,6 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.codehaus.plexus.util.SelectorUtils;
@@ -256,13 +255,9 @@ public class SimpleRelocator implements Relocator {
             path = path.substring(1);
         }
 
-        if (isIncluded(path) && !isExcluded(path)) {
-            Matcher matcher = regExPathPattern.matcher(path);
-            if (matcher.find()) {
-                return matcher.start() == 0;
-            }
-        }
-        return false;
+        // Check the prefix first, it is much cheaper than matching the include and exclude patterns. This method is
+        // called for every relocation with every class name and string constant of every class.
+        return path.startsWith(originalPathPattern) && isIncluded(path) && !isExcluded(path);
     }
 
     @Override
