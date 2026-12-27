@@ -21,8 +21,9 @@ package org.apache.maven.plugins.shade.resource;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
 import java.util.Collections;
 import java.util.Properties;
 import java.util.jar.JarFile;
@@ -30,12 +31,12 @@ import java.util.jar.JarOutputStream;
 import java.util.zip.ZipEntry;
 
 import org.apache.maven.plugins.shade.relocation.Relocator;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Test for {@link GroovyResourceTransformer}.
@@ -64,10 +65,10 @@ public class GroovyResourceTransformerTest {
     }
 
     private static Properties transform(GroovyResourceTransformer transformer) throws Exception {
-        File tempJar = File.createTempFile("shade.", ".jar");
+        File tempJar = Files.createTempFile("shade.", ".jar").toFile();
         tempJar.deleteOnExit();
 
-        try (FileOutputStream fos = new FileOutputStream(tempJar);
+        try (OutputStream fos = Files.newOutputStream(tempJar.toPath());
                 JarOutputStream jaos = new JarOutputStream(fos)) {
             transformer.modifyOutputStream(jaos);
         }
@@ -114,6 +115,26 @@ public class GroovyResourceTransformerTest {
         assertEquals("2.0", desc.getProperty("moduleVersion"));
         assertEquals("some.ext", desc.getProperty("extensionClasses"));
         assertEquals("some.staticExt", desc.getProperty("staticExtensionClasses"));
+    }
+
+    /**
+     * MSHADE-368: a descriptor without static extension classes keeps none after the module name and version are set.
+     */
+    @Test
+    public void testSpecifyModuleNameWithoutStaticExtensions() throws Exception {
+        GroovyResourceTransformer transformer = new GroovyResourceTransformer();
+        transformer.setExtModuleName("shaded-groovy-sql");
+        transformer.setExtModuleVersion("1.0");
+        transformer.processResource(
+                GroovyResourceTransformer.EXT_MODULE_NAME,
+                module("groovy-sql", "4.0.0", "org.apache.groovy.sql.extensions.SqlExtensions", null),
+                Collections.<Relocator>emptyList(),
+                0);
+        Properties desc = transform(transformer);
+        assertEquals("shaded-groovy-sql", desc.getProperty("moduleName"));
+        assertEquals("1.0", desc.getProperty("moduleVersion"));
+        assertEquals("org.apache.groovy.sql.extensions.SqlExtensions", desc.getProperty("extensionClasses"));
+        assertNull(desc.getProperty("staticExtensionClasses"));
     }
 
     @Test

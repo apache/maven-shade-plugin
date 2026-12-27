@@ -1,0 +1,84 @@
+---
+title: Using an other Shader Implementation
+author: 
+  - Olivier Lamy
+date: 2012-03-13
+---
+
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+
+# Using your own Shader implementation
+
+By default, the plugin provide a DefaultShader implementation but with version 1.6 you can use your own implementation.
+
+Create a standard Maven project with your implementation. Make the shader a JSR-330 component, named by the hint that selects it:
+
+```java
+import javax.inject.Named;
+import javax.inject.Singleton;
+
+import org.apache.maven.plugins.shade.Shader;
+
+@Singleton
+@Named("mock")
+public class MockShader implements Shader {
+    // implement the interface here
+}
+```
+
+The project needs a `javax.inject` dependency and the component index that the `sisu-maven-plugin` writes; see [How to use JSR-330](https://maven.apache.org/maven-jsr330.html#How_to_use_JSR-330).
+
+Assuming your project has coordinate org.foo.bar:wine:1.0, you must add it as a dependency of the shade plugin.
+
+```xml
+<project>
+  ...
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-shade-plugin</artifactId>
+        <version>${project.version}</version>
+        <dependencies>
+          <dependency>
+            <groupId>org.foo.bar</groupId>
+            <artifactId>wine</artifactId>
+            <version>1.0</version>
+          </dependency>
+        </dependencies>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals>
+              <goal>shade</goal>
+            </goals>
+            <configuration>
+              <shaderHint>mock</shaderHint>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+  ...
+</project>
+```
+
+Now the mojo will use your own implementation.

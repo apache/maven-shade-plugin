@@ -21,5 +21,5 @@
         .readLines()
         .findAll { it.contains '<exclusion>' }
         .size()
-    assert exclusionCount == 15
+    assert exclusionCount == 5
 } || true

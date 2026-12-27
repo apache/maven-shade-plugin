@@ -30,8 +30,8 @@ import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
-import org.apache.commons.io.IOUtils;
 import org.apache.maven.plugins.shade.relocation.Relocator;
+import org.codehaus.plexus.util.IOUtil;
 
 /**
  * Resources transformer that relocates classes in META-INF/services and appends entries in META-INF/services resources
@@ -46,6 +46,21 @@ public class ServicesResourceTransformer extends AbstractCompatibilityTransforme
     private final Map<String, Set<String>> serviceEntries = new HashMap<>();
 
     private long time = Long.MIN_VALUE;
+
+    /**
+     * Adds an already relocated provider to a service descriptor.
+     *
+     * @param service service type
+     * @param provider provider implementation
+     * @param time entry timestamp
+     */
+    public void addServiceProvider(String service, String provider, long time) {
+        String resource = SERVICES_PATH + '/' + service;
+        serviceEntries.computeIfAbsent(resource, key -> new LinkedHashSet<>()).add(provider);
+        if (time > this.time) {
+            this.time = time;
+        }
+    }
 
     @Override
     public boolean canTransformResource(String resource) {
@@ -97,7 +112,7 @@ public class ServicesResourceTransformer extends AbstractCompatibilityTransforme
             jarEntry.setTime(time);
             jos.putNextEntry(jarEntry);
 
-            IOUtils.writeLines(data, "\n", jos, StandardCharsets.UTF_8);
+            IOUtil.copy((String.join("\n", data) + "\n").getBytes(StandardCharsets.UTF_8), jos);
             jos.flush();
             data.clear();
         }

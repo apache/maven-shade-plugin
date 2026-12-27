@@ -30,13 +30,14 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PushbackInputStream;
 import java.io.Writer;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -50,26 +51,26 @@ import java.util.concurrent.Callable;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
 
-import org.apache.commons.compress.archivers.zip.ExtraFieldUtils;
-import org.apache.commons.compress.archivers.zip.X5455_ExtendedTimestamp;
-import org.apache.commons.compress.archivers.zip.ZipExtraField;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugins.shade.filter.Filter;
 import org.apache.maven.plugins.shade.relocation.Relocator;
 import org.apache.maven.plugins.shade.resource.ManifestResourceTransformer;
 import org.apache.maven.plugins.shade.resource.ReproducibleResourceTransformer;
 import org.apache.maven.plugins.shade.resource.ResourceTransformer;
+import org.apache.maven.plugins.shade.resource.ServicesResourceTransformer;
 import org.codehaus.plexus.util.IOUtil;
 import org.codehaus.plexus.util.io.CachingOutputStream;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.Remapper;
 import org.slf4j.Logger;
@@ -83,6 +84,9 @@ import org.slf4j.LoggerFactory;
 public class DefaultShader implements Shader {
     private static final int BUFFER_SIZE = 32 * 1024;
 
+    private static final Pattern VERSIONED_CLASS_ENTRY =
+            Pattern.compile("^(META-INF/versions/[1-9][0-9]*/)(.+[.]class)$");
+
     private final Logger logger;
 
     public DefaultShader() {
@@ -95,35 +99,96 @@ public class DefaultShader implements Shader {
 
     // workaround for MSHADE-420
     private long getTime(ZipEntry entry) {
-        if (entry.getExtra() != null) {
-            try {
-                ZipExtraField[] fields =
-                        ExtraFieldUtils.parse(entry.getExtra(), true, ExtraFieldUtils.UnparseableExtraField.SKIP);
-                for (ZipExtraField field : fields) {
-                    if (X5455_ExtendedTimestamp.HEADER_ID.equals(field.getHeaderId())) {
-                        // extended timestamp extra field: need to translate UTC to local time for Reproducible Builds
-                        Calendar cal = Calendar.getInstance();
-                        cal.setTimeInMillis(entry.getTime());
-                        return entry.getTime() - (cal.get(Calendar.ZONE_OFFSET) + cal.get(Calendar.DST_OFFSET));
-                    }
-                }
-            } catch (ZipException ze) {
-                // ignore
-            }
+        if (entry.getLastModifiedTime() == null) {
+            return -1;
         }
-        return entry.getTime();
+        long mtime = entry.getLastModifiedTime().toMillis();
+        if (hasX5455ExtendedTimestamp(entry)) {
+            Calendar cal = Calendar.getInstance();
+            cal.setTimeInMillis(mtime);
+            mtime = mtime - (cal.get(Calendar.ZONE_OFFSET) + cal.get(Calendar.DST_OFFSET));
+        }
+        return mtime;
     }
 
+    /**
+     * Returns {@code true} if passed in {@link ZipEntry} has extra data that contains the extended timestamp (0x5455).
+     *
+     * @see <a href="https://commons.apache.org/proper/commons-compress/apidocs/org/apache/commons/compress/archivers/zip/X5455_ExtendedTimestamp.html">X5455_ExtendedTimestamp</a>
+     */
+    private static boolean hasX5455ExtendedTimestamp(ZipEntry zipEntry) {
+        if (zipEntry.getExtra() != null) {
+            ByteBuffer extraData = ByteBuffer.wrap(zipEntry.getExtra());
+            extraData.order(ByteOrder.LITTLE_ENDIAN);
+            while (extraData.hasRemaining()) {
+                int id = extraData.getShort() & 0xffff;
+                int length = extraData.getShort() & 0xffff;
+
+                if (id == 0x5455) {
+                    // Extended TS is present
+                    return true;
+                } else {
+                    // skip to next
+                    extraData.position(extraData.position() + length);
+                }
+            }
+        }
+        return false;
+    }
+
+    @Override
     public void shade(ShadeRequest shadeRequest) throws IOException, MojoExecutionException {
         Set<String> resources = new HashSet<>();
 
         ManifestResourceTransformer manifestTransformer = null;
+        String forceAutomaticModuleName = null;
+        boolean forceMultiRelease = false;
+        ServicesResourceTransformer servicesTransformer = null;
         List<ResourceTransformer> transformers = new ArrayList<>(shadeRequest.getResourceTransformers());
         for (Iterator<ResourceTransformer> it = transformers.iterator(); it.hasNext(); ) {
             ResourceTransformer transformer = it.next();
             if (transformer instanceof ManifestResourceTransformer) {
                 manifestTransformer = (ManifestResourceTransformer) transformer;
                 it.remove();
+            } else if (transformer instanceof ServicesResourceTransformer) {
+                servicesTransformer = (ServicesResourceTransformer) transformer;
+            }
+        }
+
+        ModuleInfoProcessor moduleInfoProcessor = null;
+        if (shadeRequest.getModuleInfoMode() == ModuleInfoMode.MERGE) {
+            moduleInfoProcessor = new ModuleInfoProcessor(shadeRequest, logger);
+            if (manifestTransformer != null && manifestTransformer.isMultiReleaseExplicitlyEnabled()) {
+                moduleInfoProcessor.enableMultiReleaseOutput();
+            }
+            if (servicesTransformer == null) {
+                servicesTransformer = new ServicesResourceTransformer();
+                transformers.add(servicesTransformer);
+            }
+            if (moduleInfoProcessor.hasPrimaryModule()) {
+                if (manifestTransformer == null) {
+                    manifestTransformer = new ManifestResourceTransformer();
+                }
+                forceAutomaticModuleName = moduleInfoProcessor.getOutputModuleName();
+            }
+        }
+
+        if (moduleInfoProcessor != null) {
+            List<File> multiReleaseInputs = findMultiReleaseInputs(shadeRequest);
+            if (!multiReleaseInputs.isEmpty() || moduleInfoProcessor.requiresMultiReleaseOutput()) {
+                if (manifestTransformer == null) {
+                    manifestTransformer = new ManifestResourceTransformer();
+                } else if (manifestTransformer.isMultiReleaseExplicitlyDisabled()) {
+                    if (multiReleaseInputs.isEmpty()) {
+                        logger.warn("Configured Multi-Release: false is overridden because module descriptor merging "
+                                + "produces versioned output.");
+                    } else {
+                        logger.warn(
+                                "Configured Multi-Release: false is overridden because shaded input {} is a multi-release JAR.",
+                                multiReleaseInputs.get(0));
+                    }
+                }
+                forceMultiRelease = true;
             }
         }
 
@@ -134,13 +199,14 @@ public class DefaultShader implements Shader {
 
         try (JarOutputStream out =
                 new JarOutputStream(new BufferedOutputStream(new CachingOutputStream(shadeRequest.getUberJar())))) {
-            goThroughAllJarEntriesForManifestTransformer(shadeRequest, resources, manifestTransformer, out);
+            goThroughAllJarEntriesForManifestTransformer(
+                    shadeRequest, resources, manifestTransformer, forceMultiRelease, forceAutomaticModuleName, out);
 
             // CHECKSTYLE_OFF: MagicNumber
             Map<String, HashSet<File>> duplicates = new HashMap<>();
             // CHECKSTYLE_ON: MagicNumber
 
-            shadeJars(shadeRequest, resources, transformers, out, duplicates, packageMapper);
+            shadeJars(shadeRequest, resources, transformers, out, duplicates, packageMapper, moduleInfoProcessor);
 
             // CHECKSTYLE_OFF: MagicNumber
             Map<Collection<File>, HashSet<String>> overlapping = new HashMap<>();
@@ -160,6 +226,10 @@ public class DefaultShader implements Shader {
                 showOverlappingWarning();
             }
 
+            if (moduleInfoProcessor != null) {
+                moduleInfoProcessor.writeDescriptors(out, servicesTransformer);
+            }
+
             for (ResourceTransformer transformer : transformers) {
                 if (transformer.hasTransformedResource()) {
                     transformer.modifyOutputStream(out);
@@ -170,6 +240,30 @@ public class DefaultShader implements Shader {
         for (Filter filter : shadeRequest.getFilters()) {
             filter.finished();
         }
+    }
+
+    private List<File> findMultiReleaseInputs(ShadeRequest shadeRequest) throws IOException {
+        List<File> result = new ArrayList<>();
+        for (File jar : shadeRequest.getJars()) {
+            Manifest manifest = null;
+            if (jar.isDirectory()) {
+                File manifestFile = new File(jar, JarFile.MANIFEST_NAME);
+                if (manifestFile.isFile()) {
+                    try (InputStream input = Files.newInputStream(manifestFile.toPath())) {
+                        manifest = new Manifest(input);
+                    }
+                }
+            } else {
+                try (JarFile jarFile = newJarFile(jar)) {
+                    manifest = jarFile.getManifest();
+                }
+            }
+            if (manifest != null
+                    && "true".equalsIgnoreCase(manifest.getMainAttributes().getValue("Multi-Release"))) {
+                result.add(jar);
+            }
+        }
+        return result;
     }
 
     /**
@@ -231,13 +325,18 @@ public class DefaultShader implements Shader {
             List<ResourceTransformer> transformers,
             JarOutputStream jos,
             Map<String, HashSet<File>> duplicates,
-            DefaultPackageMapper packageMapper)
+            DefaultPackageMapper packageMapper,
+            ModuleInfoProcessor moduleInfoProcessor)
             throws IOException {
         for (File jar : shadeRequest.getJars()) {
 
             logger.debug("Processing JAR " + jar);
 
             List<Filter> jarFilters = getFilters(jar, shadeRequest.getFilters());
+            if (moduleInfoProcessor != null) {
+                // Class analysis depends on the effective descriptor view, so select descriptors first.
+                moduleInfoProcessor.selectDescriptors(jar, jarFilters);
+            }
             if (jar.isDirectory()) {
                 shadeDir(
                         shadeRequest,
@@ -249,9 +348,19 @@ public class DefaultShader implements Shader {
                         jar,
                         jar,
                         "",
-                        jarFilters);
+                        jarFilters,
+                        moduleInfoProcessor);
             } else {
-                shadeJar(shadeRequest, resources, transformers, packageMapper, jos, duplicates, jar, jarFilters);
+                shadeJar(
+                        shadeRequest,
+                        resources,
+                        transformers,
+                        packageMapper,
+                        jos,
+                        duplicates,
+                        jar,
+                        jarFilters,
+                        moduleInfoProcessor);
             }
         }
     }
@@ -267,7 +376,8 @@ public class DefaultShader implements Shader {
             File jar,
             File current,
             String prefix,
-            List<Filter> jarFilters)
+            List<Filter> jarFilters,
+            ModuleInfoProcessor moduleInfoProcessor)
             throws IOException {
         final File[] children = current.listFiles();
         if (children == null) {
@@ -287,14 +397,24 @@ public class DefaultShader implements Shader {
                             jar,
                             file,
                             prefix + file.getName() + '/',
-                            jarFilters);
+                            jarFilters,
+                            moduleInfoProcessor);
                     continue;
                 } catch (Exception e) {
                     throw new IOException(String.format("Problem shading JAR %s entry %s: %s", current, name, e), e);
                 }
             }
-            if (isFiltered(jarFilters, name) || isExcludedEntry(name)) {
+            if (moduleInfoProcessor != null && ModuleInfoProcessor.isModuleInfo(name)) {
                 continue;
+            }
+            if (isFiltered(jarFilters, name)) {
+                continue;
+            }
+            if (isExcludedEntry(name)) {
+                continue;
+            }
+            if (moduleInfoProcessor != null && ModuleInfoProcessor.isServiceConfiguration(name)) {
+                moduleInfoProcessor.includeServiceConfiguration(jar, name);
             }
 
             try {
@@ -314,7 +434,8 @@ public class DefaultShader implements Shader {
                         },
                         name,
                         file.lastModified(),
-                        -1 /*ignore*/);
+                        -1 /*ignore*/,
+                        moduleInfoProcessor);
             } catch (Exception e) {
                 throw new IOException(String.format("Problem shading JAR %s entry %s: %s", current, name, e), e);
             }
@@ -330,7 +451,8 @@ public class DefaultShader implements Shader {
             JarOutputStream jos,
             Map<String, HashSet<File>> duplicates,
             File jar,
-            List<Filter> jarFilters)
+            List<Filter> jarFilters,
+            ModuleInfoProcessor moduleInfoProcessor)
             throws IOException {
         try (JarFile jarFile = newJarFile(jar)) {
 
@@ -339,8 +461,20 @@ public class DefaultShader implements Shader {
 
                 String name = entry.getName();
 
-                if (entry.isDirectory() || isFiltered(jarFilters, name) || isExcludedEntry(name)) {
+                if (entry.isDirectory()) {
                     continue;
+                }
+                if (moduleInfoProcessor != null && ModuleInfoProcessor.isModuleInfo(name)) {
+                    continue;
+                }
+                if (isFiltered(jarFilters, name)) {
+                    continue;
+                }
+                if (isExcludedEntry(name)) {
+                    continue;
+                }
+                if (moduleInfoProcessor != null && ModuleInfoProcessor.isServiceConfiguration(name)) {
+                    moduleInfoProcessor.includeServiceConfiguration(jar, name);
                 }
 
                 try {
@@ -360,7 +494,8 @@ public class DefaultShader implements Shader {
                             },
                             name,
                             getTime(entry),
-                            entry.getMethod());
+                            entry.getMethod(),
+                            moduleInfoProcessor);
                 } catch (Exception e) {
                     throw new IOException(String.format("Problem shading JAR %s entry %s: %s", jar, name, e), e);
                 }
@@ -376,7 +511,7 @@ public class DefaultShader implements Shader {
             return true;
         }
 
-        if ("module-info.class".equals(name)) {
+        if (ModuleInfoProcessor.isModuleInfo(name)) {
             logger.warn("Discovered module-info.class. " + "Shading will break its strong encapsulation.");
             return true;
         }
@@ -395,7 +530,8 @@ public class DefaultShader implements Shader {
             Callable<InputStream> inputProvider,
             String name,
             long time,
-            int method)
+            int method,
+            ModuleInfoProcessor moduleInfoProcessor)
             throws Exception {
         try (InputStream in = inputProvider.call()) {
             String mappedName = packageMapper.map(name, true, false);
@@ -411,7 +547,7 @@ public class DefaultShader implements Shader {
 
             duplicates.computeIfAbsent(name, k -> new HashSet<>()).add(jar);
             if (name.endsWith(".class")) {
-                addRemappedClass(jos, jar, name, time, in, packageMapper);
+                addRemappedClass(jos, jar, name, time, in, packageMapper, moduleInfoProcessor);
             } else if (shadeRequest.isShadeSourcesContent() && name.endsWith(".java")) {
                 // Avoid duplicates
                 if (resources.contains(mappedName)) {
@@ -439,10 +575,26 @@ public class DefaultShader implements Shader {
             ShadeRequest shadeRequest,
             Set<String> resources,
             ManifestResourceTransformer manifestTransformer,
+            boolean forceMultiRelease,
+            String forceAutomaticModuleName,
             JarOutputStream jos)
             throws IOException {
         if (manifestTransformer != null) {
             for (File jar : shadeRequest.getJars()) {
+                if (jar.isDirectory()) {
+                    File manifestFile = new File(jar, JarFile.MANIFEST_NAME);
+                    if (manifestFile.isFile()) {
+                        resources.add(JarFile.MANIFEST_NAME);
+                        try (InputStream input = Files.newInputStream(manifestFile.toPath())) {
+                            manifestTransformer.processResource(
+                                    JarFile.MANIFEST_NAME,
+                                    input,
+                                    shadeRequest.getRelocators(),
+                                    manifestFile.lastModified());
+                        }
+                    }
+                    continue;
+                }
                 try (JarFile jarFile = newJarFile(jar)) {
                     for (Enumeration<JarEntry> en = jarFile.entries(); en.hasMoreElements(); ) {
                         JarEntry entry = en.nextElement();
@@ -459,6 +611,8 @@ public class DefaultShader implements Shader {
                 }
             }
             if (manifestTransformer.hasTransformedResource()) {
+                manifestTransformer.setForceMultiRelease(forceMultiRelease);
+                manifestTransformer.setForceAutomaticModuleName(forceAutomaticModuleName);
                 manifestTransformer.modifyOutputStream(jos);
             }
         }
@@ -482,7 +636,7 @@ public class DefaultShader implements Shader {
                 jarzS.add(jjar.getName());
             }
 
-            Collections.sort(jarzS); // deterministic messages to be able to compare outputs (useful on CI)
+            jarzS.sort(null); // deterministic messages to be able to compare outputs (useful on CI)
 
             List<String> classes = new LinkedList<>();
             List<String> resources = new LinkedList<>();
@@ -520,7 +674,7 @@ public class DefaultShader implements Shader {
                     + String.join(" and ", overlaps) + ": ");
             // CHECKSTYLE_ON: LineLength
 
-            Collections.sort(all);
+            all.sort(null);
 
             int max = 10;
 
@@ -572,20 +726,32 @@ public class DefaultShader implements Shader {
         resources.add(name);
     }
 
-    private void addRemappedClass(
-            JarOutputStream jos, File jar, String name, long time, InputStream is, DefaultPackageMapper packageMapper)
+    private String addRemappedClass(
+            JarOutputStream jos,
+            File jar,
+            String name,
+            long time,
+            InputStream is,
+            DefaultPackageMapper packageMapper,
+            ModuleInfoProcessor moduleInfoProcessor)
             throws IOException, MojoExecutionException {
         if (packageMapper.relocators.isEmpty()) {
             try {
                 JarEntry entry = new JarEntry(name);
                 entry.setTime(time);
                 jos.putNextEntry(entry);
-                IOUtil.copy(is, jos);
+                if (moduleInfoProcessor == null) {
+                    IOUtil.copy(is, jos);
+                } else {
+                    byte[] classBytes = IOUtil.toByteArray(is);
+                    jos.write(classBytes);
+                    moduleInfoProcessor.recordClass(jar, name, classBytes);
+                }
+                return name;
             } catch (ZipException e) {
                 logger.debug("We have a duplicate " + name + " in " + jar);
+                return null;
             }
-
-            return;
         }
 
         // Keep the original class, in case nothing was relocated by ShadeClassRemapper. This avoids binary
@@ -622,7 +788,7 @@ public class DefaultShader implements Shader {
         }
 
         // Need to take the .class off for remapping evaluation
-        String mappedName = packageMapper.map(name.substring(0, name.indexOf('.')), true, false);
+        String mappedName = mapClassEntry(name, packageMapper);
 
         try {
             // Now we put it back on so the class file is written out with the right extension.
@@ -631,9 +797,26 @@ public class DefaultShader implements Shader {
             jos.putNextEntry(entry);
 
             jos.write(renamedClass);
+            if (moduleInfoProcessor != null) {
+                moduleInfoProcessor.recordClass(jar, mappedName + ".class", renamedClass);
+            }
+            return mappedName + ".class";
         } catch (ZipException e) {
             logger.debug("We have a duplicate " + mappedName + " in " + jar);
+            return null;
         }
+    }
+
+    private static String mapClassEntry(String name, DefaultPackageMapper packageMapper) {
+        Matcher versionedClass = VERSIONED_CLASS_ENTRY.matcher(name);
+        String prefix = "";
+        String classEntry = name;
+        if (versionedClass.matches()) {
+            prefix = versionedClass.group(1);
+            classEntry = versionedClass.group(2);
+        }
+        return prefix
+                + packageMapper.map(classEntry.substring(0, classEntry.length() - ".class".length()), true, false);
     }
 
     private boolean isFiltered(List<Filter> filters, String name) {
@@ -727,7 +910,7 @@ public class DefaultShader implements Shader {
 
     private interface PackageMapper {
         /**
-         * Map an entity name according to the mapping rules known to this package mapper
+         * Map an entity name according to the mapping rules known to this package mapper.
          *
          * @param entityName entity name to be mapped
          * @param mapPaths map "slashy" names like paths or internal Java class names, e.g. {@code com/acme/Foo}?
@@ -738,9 +921,9 @@ public class DefaultShader implements Shader {
     }
 
     /**
-     * A package mapper based on a list of {@link Relocator}s
+     * A package mapper based on a list of {@link Relocator}s.
      */
-    private static class DefaultPackageMapper implements PackageMapper {
+    private static final class DefaultPackageMapper implements PackageMapper {
         private static final Pattern CLASS_PATTERN = Pattern.compile("(\\[*)?L(.+);");
 
         private final List<Relocator> relocators;
@@ -778,6 +961,10 @@ public class DefaultShader implements Shader {
 
     private static class LazyInitRemapper extends Remapper {
         private PackageMapper relocators;
+
+        LazyInitRemapper() {
+            super(Opcodes.ASM9);
+        }
 
         @Override
         public Object mapValue(Object object) {

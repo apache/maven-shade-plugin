@@ -19,11 +19,10 @@
 package org.apache.maven.plugins.shade.mojo;
 
 import java.io.File;
-import java.io.IOException;
 
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
-import static org.junit.Assert.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class RelativizePathTest {
     static final String[] PARENTS = {
@@ -43,13 +42,13 @@ public class RelativizePathTest {
     static final String[] ANSWER = {"../pom", "b/pom", "../c/pom", "pom"};
 
     @Test
-    public void runTests() throws IOException {
+    public void runTests() throws Exception {
         for (int x = 0; x < PARENTS.length; x++) {
             File parent = new File(PARENTS[x]).getCanonicalFile();
             File child = new File(CHILDREN[x]).getCanonicalFile();
             String answer = ANSWER[x];
             String r = RelativizePath.convertToRelativePath(parent, child);
-            assertEquals(String.format("parent %s child %s", parent.toString(), child.toString()), answer, r);
+            assertEquals(answer, r, String.format("parent %s child %s", parent.toString(), child.toString()));
         }
     }
 }

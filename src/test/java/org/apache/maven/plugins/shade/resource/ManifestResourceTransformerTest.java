@@ -33,21 +33,27 @@ import java.util.jar.Manifest;
 
 import org.apache.maven.plugins.shade.relocation.Relocator;
 import org.apache.maven.plugins.shade.relocation.SimpleRelocator;
-import org.junit.Before;
-import org.junit.Test;
+import org.codehaus.plexus.component.configurator.converters.lookup.ConverterLookup;
+import org.codehaus.plexus.component.configurator.converters.lookup.DefaultConverterLookup;
+import org.codehaus.plexus.component.configurator.expression.DefaultExpressionEvaluator;
+import org.codehaus.plexus.configuration.DefaultPlexusConfiguration;
+import org.codehaus.plexus.configuration.PlexusConfiguration;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
-import static org.junit.Assert.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 public class ManifestResourceTransformerTest {
     private ManifestResourceTransformer transformer;
 
-    @Before
+    @BeforeEach
     public void setUp() {
         transformer = new ManifestResourceTransformer();
     }
 
-    @Test
-    public void rewriteDefaultAttributes() throws Exception {
+    private Manifest createTestManifest() {
         final Manifest manifest = new Manifest();
         final Attributes attributes = manifest.getMainAttributes();
         attributes.put(Attributes.Name.MANIFEST_VERSION, "1.0");
@@ -79,8 +85,14 @@ public class ManifestResourceTransformerTest {
                         + "osgi.contract;osgi.contract=JavaInject;"
                         + "filter:=\"(&(osgi.contract=JavaInject)(version=1.0.0))\","
                         + "osgi.ee;filter:=\"(&(osgi.ee=JavaSE)(version=1.8))\"");
+        return manifest;
+    }
 
-        List<Relocator> relocators = Collections.<Relocator>singletonList(new SimpleRelocator(
+    @Test
+    public void rewriteDefaultAttributes() throws Exception {
+        final Manifest manifest = createTestManifest();
+
+        List<Relocator> relocators = Collections.singletonList(new SimpleRelocator(
                 "javax", "jakarta", Collections.<String>emptyList(), Collections.<String>emptyList()));
 
         final ByteArrayOutputStream out = transform(manifest, relocators);
@@ -119,13 +131,39 @@ public class ManifestResourceTransformerTest {
     }
 
     @Test
+    public void rewriteDefaultAttributesWithSameSuffix() throws Exception {
+        final Manifest manifest = createTestManifest();
+
+        List<Relocator> relocators = Collections.singletonList(new SimpleRelocator(
+                "javax", "shaded.javax", Collections.<String>emptyList(), Collections.<String>emptyList()));
+
+        final ByteArrayOutputStream out = transform(manifest, relocators);
+
+        try (JarInputStream jis = new JarInputStream(new ByteArrayInputStream(out.toByteArray()))) {
+            Attributes attrs = jis.getManifest().getMainAttributes();
+            assertEquals(
+                    "shaded.javax.decorator;version=\"2.0\";uses:=\"shaded.javax.enterprise.inject\",shaded.javax.enterprise.context;version=\"2.0\";uses:=\"shaded.javax.enterprise.util,shaded.javax.inject\"",
+                    attrs.getValue("Export-Package"));
+            assertEquals(
+                    "shaded.javax.el,shaded.javax.enterprise.context;version=\"[2.0,3)\"",
+                    attrs.getValue("Import-Package"));
+            assertEquals(
+                    "osgi.contract;osgi.contract=JavaCDI;uses:=\"shaded.javax.enterprise.context,shaded.javax.enterprise.context.spi,shaded.javax.enterprise.context.control,shaded.javax.enterprise.util,shaded.javax.enterprise.inject,shaded.javax.enterprise.inject.spi,shaded.javax.enterprise.inject.spi.configurator,shaded.javax.enterprise.inject.literal,shaded.javax.enterprise.inject.se,shaded.javax.enterprise.event,shaded.javax.decorator\";version:List<Version>=\"2.0,1.2,1.1,1.0\"",
+                    attrs.getValue("Provide-Capability"));
+            assertEquals(
+                    "osgi.serviceloader;filter:=\"(osgi.serviceloader=shaded.javax.enterprise.inject.se.SeContainerInitializer)\";cardinality:=multiple,osgi.serviceloader;filter:=\"(osgi.serviceloader=shaded.javax.enterprise.inject.spi.CDIProvider)\";cardinality:=multiple,osgi.extender;filter:=\"(osgi.extender=osgi.serviceloader.processor)\",osgi.contract;osgi.contract=JavaEL;filter:=\"(&(osgi.contract=JavaEL)(version=2.2.0))\",osgi.contract;osgi.contract=JavaInterceptor;filter:=\"(&(osgi.contract=JavaInterceptor)(version=1.2.0))\",osgi.contract;osgi.contract=JavaInject;filter:=\"(&(osgi.contract=JavaInject)(version=1.0.0))\",osgi.ee;filter:=\"(&(osgi.ee=JavaSE)(version=1.8))\"",
+                    attrs.getValue("Require-Capability"));
+        }
+    }
+
+    @Test
     public void rewriteAdditionalAttributes() throws Exception {
         final Manifest manifest = new Manifest();
         final Attributes attributes = manifest.getMainAttributes();
         attributes.put(Attributes.Name.MANIFEST_VERSION, "1.0");
         attributes.putValue("description-custom", "This jar uses javax packages");
 
-        List<Relocator> relocators = Collections.<Relocator>singletonList(new SimpleRelocator(
+        List<Relocator> relocators = Collections.singletonList(new SimpleRelocator(
                 "javax", "jakarta", Collections.<String>emptyList(), Collections.<String>emptyList()));
 
         transformer.setAdditionalAttributes(Arrays.asList("description-custom", "attribute-unknown"));
@@ -134,6 +172,93 @@ public class ManifestResourceTransformerTest {
         try (JarInputStream jis = new JarInputStream(new ByteArrayInputStream(out.toByteArray()))) {
             Attributes attrs = jis.getManifest().getMainAttributes();
             assertEquals("This jar uses jakarta packages", attrs.getValue("description-custom"));
+        }
+    }
+
+    @Test
+    public void forcedModuleAttributesApplyToOneOutputOnly() throws Exception {
+        transformer.setForceAutomaticModuleName("example.module");
+        transformer.setForceMultiRelease(true);
+
+        Attributes first = writeManifest().getMainAttributes();
+        assertEquals("example.module", first.getValue("Automatic-Module-Name"));
+        assertEquals("true", first.getValue("Multi-Release"));
+
+        Attributes second = writeManifest().getMainAttributes();
+        assertNull(second.getValue("Automatic-Module-Name"));
+        assertNull(second.getValue("Multi-Release"));
+    }
+
+    @Test
+    public void configuredMainClassAndEntriesOverrideTheProjectManifest() throws Exception {
+        Manifest manifest = new Manifest();
+        Attributes attributes = manifest.getMainAttributes();
+        attributes.put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        attributes.put(Attributes.Name.MAIN_CLASS, "org.apache.maven.Main");
+        attributes.putValue("Test-Entry", "FAILED");
+        attributes.putValue("Original-Entry", "PASSED");
+
+        transformer.setMainClass("org.apache.maven.Shade");
+        transformer.setManifestEntries(Collections.singletonMap("Test-Entry", "PASSED"));
+
+        Attributes result = jarManifest(transform(manifest, Collections.<Relocator>emptyList()))
+                .getMainAttributes();
+
+        assertEquals("org.apache.maven.Shade", result.getValue("Main-Class"));
+        assertEquals("PASSED", result.getValue("Test-Entry"));
+        assertEquals("PASSED", result.getValue("Original-Entry"));
+    }
+
+    /**
+     * MSHADE-183: an empty configured manifest entry removes the entry instead of writing it with an empty value.
+     */
+    @Test
+    public void emptyConfiguredEntryRemovesTheOriginalEntry() throws Exception {
+        Manifest manifest = new Manifest();
+        Attributes attributes = manifest.getMainAttributes();
+        attributes.put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        attributes.putValue("Implementation-Build", "r12345");
+        attributes.putValue("Original-Entry", "PASSED");
+
+        PlexusConfiguration entries = new DefaultPlexusConfiguration("manifestEntries");
+        entries.addChild("Test-Entry", "PASSED");
+        entries.addChild("Implementation-Build", "");
+        PlexusConfiguration configuration = new DefaultPlexusConfiguration("configuration");
+        configuration.addChild(entries);
+        ConverterLookup lookup = new DefaultConverterLookup();
+        transformer = (ManifestResourceTransformer) lookup.lookupConverterForType(ManifestResourceTransformer.class)
+                .fromConfiguration(
+                        lookup,
+                        configuration,
+                        ManifestResourceTransformer.class,
+                        ManifestResourceTransformer.class,
+                        Thread.currentThread().getContextClassLoader(),
+                        new DefaultExpressionEvaluator());
+
+        Attributes result = jarManifest(transform(manifest, Collections.<Relocator>emptyList()))
+                .getMainAttributes();
+
+        assertNull(result.getValue("Implementation-Build"), result.entrySet().toString());
+        assertEquals("PASSED", result.getValue("Test-Entry"));
+        assertEquals("PASSED", result.getValue("Original-Entry"));
+    }
+
+    private static Manifest jarManifest(ByteArrayOutputStream jar) throws IOException {
+        // JarInputStream, not JarFile: only the former sees a manifest that is the first entry of the jar
+        try (JarInputStream jis = new JarInputStream(new ByteArrayInputStream(jar.toByteArray()))) {
+            Manifest manifest = jis.getManifest();
+            assertNotNull(manifest, "META-INF/MANIFEST.MF is missing");
+            return manifest;
+        }
+    }
+
+    private Manifest writeManifest() throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (JarOutputStream jarOutputStream = new JarOutputStream(out)) {
+            transformer.modifyOutputStream(jarOutputStream);
+        }
+        try (JarInputStream jarInputStream = new JarInputStream(new ByteArrayInputStream(out.toByteArray()))) {
+            return jarInputStream.getManifest();
         }
     }
 

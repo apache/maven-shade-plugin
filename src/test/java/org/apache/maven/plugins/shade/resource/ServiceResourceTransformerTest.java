@@ -19,9 +19,12 @@
 package org.apache.maven.plugins.shade.resource;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -31,14 +34,14 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 
-import org.apache.commons.io.IOUtils;
 import org.apache.maven.plugins.shade.relocation.Relocator;
 import org.apache.maven.plugins.shade.relocation.SimpleRelocator;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Test for handling META-INF/service/...
@@ -75,10 +78,40 @@ public class ServiceResourceTransformerTest {
             JarEntry jarEntry = jarFile.getJarEntry(contentResourceShaded);
             assertNotNull(jarEntry);
             try (InputStream entryStream = jarFile.getInputStream(jarEntry)) {
-                String xformedContent = IOUtils.toString(entryStream, "utf-8");
+                String xformedContent = toString(entryStream, StandardCharsets.UTF_8);
                 assertEquals("borg.foo.Service" + newline + "org.foo.exclude.OtherService" + newline, xformedContent);
             } finally {
                 jarFile.close();
+            }
+        } finally {
+            tempJar.delete();
+        }
+    }
+
+    /**
+     * MSHADE-182: the name and the content of a service file are relocated by a pattern of a single segment.
+     */
+    @Test
+    public void relocatedSingleSegmentPattern() throws Exception {
+        relocators.add(new SimpleRelocator("relocateme", "relocated", null, null));
+
+        ServicesResourceTransformer xformer = new ServicesResourceTransformer();
+        try (InputStream contentStream =
+                new ByteArrayInputStream("relocateme.ServiceImpl\n".getBytes(StandardCharsets.UTF_8))) {
+            xformer.processResource("META-INF/services/relocateme.Service", contentStream, relocators, 0);
+        }
+
+        File tempJar = File.createTempFile("shade.", ".jar");
+        tempJar.deleteOnExit();
+        try (JarOutputStream jos = new JarOutputStream(new FileOutputStream(tempJar))) {
+            xformer.modifyOutputStream(jos);
+        }
+        try (JarFile jarFile = new JarFile(tempJar)) {
+            JarEntry jarEntry = jarFile.getJarEntry("META-INF/services/relocated.Service");
+            assertNotNull(jarEntry);
+            assertNull(jarFile.getJarEntry("META-INF/services/relocateme.Service"));
+            try (InputStream entryStream = jarFile.getInputStream(jarEntry)) {
+                assertEquals("relocated.ServiceImpl" + newline, toString(entryStream, StandardCharsets.UTF_8));
             }
         } finally {
             tempJar.delete();
@@ -118,7 +151,7 @@ public class ServiceResourceTransformerTest {
             JarEntry jarEntry = jarFile.getJarEntry(contentResourceShaded);
             assertNotNull(jarEntry);
             try (InputStream entryStream = jarFile.getInputStream(jarEntry)) {
-                String xformedContent = IOUtils.toString(entryStream, StandardCharsets.UTF_8);
+                String xformedContent = toString(entryStream, StandardCharsets.UTF_8);
                 assertEquals(contentShaded, xformedContent);
             } finally {
                 jarFile.close();
@@ -153,7 +186,7 @@ public class ServiceResourceTransformerTest {
             JarEntry jarEntry = jarFile.getJarEntry(contentResource);
             assertNotNull(jarEntry);
             try (InputStream entryStream = jarFile.getInputStream(jarEntry)) {
-                String xformedContent = IOUtils.toString(entryStream, StandardCharsets.UTF_8);
+                String xformedContent = toString(entryStream, StandardCharsets.UTF_8);
                 assertEquals("org.eclipse1234.osgi.launch.EquinoxFactory" + newline, xformedContent);
             } finally {
                 jarFile.close();
@@ -196,7 +229,7 @@ public class ServiceResourceTransformerTest {
             JarEntry jarEntry = jarFile.getJarEntry(contentResource);
             assertNotNull(jarEntry);
             try (InputStream entryStream = jarFile.getInputStream(jarEntry)) {
-                String xformedContent = IOUtils.toString(entryStream, "utf-8");
+                String xformedContent = toString(entryStream, StandardCharsets.UTF_8);
                 // must be two lines, with our two classes.
                 String[] classes = xformedContent.split("\r?\n");
                 boolean h1 = false;
@@ -215,5 +248,15 @@ public class ServiceResourceTransformerTest {
         } finally {
             tempJar.delete();
         }
+    }
+
+    private static String toString(InputStream stream, Charset charset) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] data = new byte[8192];
+        int read;
+        while ((read = stream.read(data, 0, data.length)) != -1) {
+            buffer.write(data, 0, read);
+        }
+        return new String(buffer.toByteArray(), charset);
     }
 }
