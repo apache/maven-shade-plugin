@@ -19,14 +19,12 @@ under the License.
 
 # Agent Guide for maven-shade-plugin
 
-This file is read by automated agents (security scanners, code
-analyzers, AI assistants) operating on this repository.
-
 ## Security
 
-Security model: [SECURITY.md](./SECURITY.md)
+Read [SECURITY.md](./SECURITY.md) and the linked threat model before reporting findings.
+Report suspected vulnerabilities privately.
 
-Agents that scan this repository should consult `SECURITY.md` and the
-threat model it links before reporting issues.
+## Regression checks
 
-Points at the Apache Maven family umbrella security model.
+Inspect relocated classes and merged service descriptors. Run the shaded JAR to check that
+the provider still loads.
