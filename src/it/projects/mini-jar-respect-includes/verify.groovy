@@ -22,6 +22,8 @@ String[] wanted =
         [
             "Main.class",
             "junit/framework/TestCase.class",
+            "junit/extensions/TestDecorator.class",
+            "junit/extensions/RepeatedTest.class",
             "junit/runner/logo.gif",
             "junit/framework/Assert.class",
             "org/jdom2/Document.class"

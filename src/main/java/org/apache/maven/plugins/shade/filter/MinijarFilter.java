@@ -306,9 +306,8 @@ public class MinijarFilter implements Filter {
                     if (depClazzpathUnit != null) {
                         Set<Clazz> clazzes = depClazzpathUnit.getClazzes();
                         for (final Clazz clazz : new HashSet<>(removable)) {
-                            if (clazzes.contains(clazz) //
-                                    && simpleFilter.isSpecificallyIncluded(
-                                            clazz.getName().replace('.', '/'))) {
+                            if (clazzes.contains(clazz)
+                                    && isSpecificallyIncluded(clazz, jar, simpleFilter, simpleFilters)) {
                                 log.debug(clazz.getName() + " not removed because it was specifically included");
                                 removeClass(clazz);
                             }
@@ -317,6 +316,19 @@ public class MinijarFilter implements Filter {
                 }
             }
         }
+    }
+
+    private boolean isSpecificallyIncluded(Clazz clazz, File jar, SimpleFilter filter, List<SimpleFilter> filters) {
+        // Preserve support for patterns that match the class name without the extension.
+        String path = clazz.getName().replace('.', '/');
+        if (filter.isSpecificallyIncluded(path)) {
+            return true;
+        }
+
+        // An excluded JAR entry should not keep its dependencies in the minimized JAR.
+        String classFile = path + ".class";
+        return filter.isSpecificallyIncluded(classFile)
+                && filters.stream().noneMatch(f -> f.canFilter(jar) && f.isFiltered(classFile));
     }
 
     @Override
