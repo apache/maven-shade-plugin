@@ -57,39 +57,39 @@ public class SimpleRelocator implements Relocator {
                     + "([{}(=;,]|\\*/) $");
 
     /** plain text, no wildcards, always refers to fully qualified package names, may be {@code null} when rawString is {@code true}. */
-    private final String originalPattern;
+    protected final String originalPattern;
 
     /** plain text, no wildcards, always refers to paths with "/" separator, never {@code null}. */
-    private final String originalPathPattern;
+    protected final String originalPathPattern;
 
     /**
      * May be {@code null} when {@link #rawString} is true
      */
-    private final Pattern regExPattern;
+    protected final Pattern regExPattern;
 
-    private final Pattern regExPathPattern;
+    protected final Pattern regExPathPattern;
 
     /**
      * Replacement (no wildcards) for {@link #originalPattern}, may be {@code null} when {@link #rawString} is true.
      */
-    private final String shadedPattern;
+    protected final String shadedPattern;
 
     /**
      * Replacement (no wildcards) for {@link #originalPathPattern}.
      */
-    private final String shadedPathPattern;
+    protected final String shadedPathPattern;
 
     /**
      * Patterns to include in relocation.
      * Only Ant-based patterns (used with SelectorUtils.matchPath), must not start with "%ant[" prefix. Include both forms with dots and slashes, e.g. "my/package/**" and "my/package/*" for class patterns, "my/path/**" and "my/path/*" for path patterns.
      */
-    private final Set<String> includes;
+    protected final Set<String> includes;
 
     /**
      * Patterns to exclude from relocation.
      * Only Ant-based patterns (used with SelectorUtils.matchPath), must not start with "%ant[" prefix. Include both forms with dots and slashes, e.g. "my/package/**" and "my/package/*" for class patterns, "my/path/**" and "my/path/*" for path patterns.
      */
-    private final Set<String> excludes;
+    protected final Set<String> excludes;
 
     // prefix (no wildcards), derived from excludes
     private final Set<String> sourcePackageExcludes = new LinkedHashSet<>();
@@ -97,7 +97,7 @@ public class SimpleRelocator implements Relocator {
     // prefix (no wildcards), derived from excludes
     private final Set<String> sourcePathExcludes = new LinkedHashSet<>();
 
-    private final boolean rawString;
+    protected final boolean rawString;
 
     /**
      * Same as {@link #SimpleRelocator(String, String, List, List, boolean)} with {@code rawString} set to {@code false}.
