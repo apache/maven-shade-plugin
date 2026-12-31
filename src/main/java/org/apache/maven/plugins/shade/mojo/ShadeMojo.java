@@ -1385,6 +1385,15 @@ public class ShadeMojo extends AbstractMojo {
             dependencies.add(d);
         }
 
+        if (modified && promoteTransitiveDependencies) {
+            DependenciesExclusionResolver originalExclusions = new DependenciesExclusionResolver(
+                    collectDependencies(project).getRoot(),
+                    session.getRepositorySession().getArtifactTypeRegistry());
+            for (Dependency promoted : dependencies) {
+                originalExclusions.exclusionsFor(promoted).forEach(promoted::addExclusion);
+            }
+        }
+
         // MSHADE-155
         model.setArtifactId(shadedArtifactId);
 
@@ -1566,9 +1575,7 @@ public class ShadeMojo extends AbstractMojo {
         return handler.getClassifier();
     }
 
-    public boolean updateExcludesInDeps(
-            MavenProject project, List<Dependency> dependencies, List<Dependency> transitiveDeps)
-            throws DependencyCollectionException {
+    private CollectResult collectDependencies(MavenProject project) throws DependencyCollectionException {
         CollectRequest collectRequest = new CollectRequest();
         collectRequest.setRootArtifact(RepositoryUtils.toArtifact(project.getArtifact()));
         collectRequest.setRepositories(project.getRemoteProjectRepositories());
@@ -1590,7 +1597,13 @@ public class ShadeMojo extends AbstractMojo {
         DefaultRepositorySystemSession verboseSession =
                 new DefaultRepositorySystemSession(session.getRepositorySession());
         verboseSession.setConfigProperty(ConflictResolver.CONFIG_PROP_VERBOSE, ConflictResolver.Verbosity.STANDARD);
-        CollectResult result = repositorySystem.collectDependencies(verboseSession, collectRequest);
+        return repositorySystem.collectDependencies(verboseSession, collectRequest);
+    }
+
+    public boolean updateExcludesInDeps(
+            MavenProject project, List<Dependency> dependencies, List<Dependency> transitiveDeps)
+            throws DependencyCollectionException {
+        CollectResult result = collectDependencies(project);
         boolean modified = false;
         if (result.getRoot() != null) {
             for (DependencyNode n2 : result.getRoot().getChildren()) {
