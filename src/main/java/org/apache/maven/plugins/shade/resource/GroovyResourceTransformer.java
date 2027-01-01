@@ -18,8 +18,10 @@
  */
 package org.apache.maven.plugins.shade.resource;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -104,7 +106,11 @@ public class GroovyResourceTransformer extends AbstractCompatibilityTransformer 
             if (!staticExtensionClassesList.isEmpty()) {
                 desc.put("staticExtensionClasses", join(staticExtensionClassesList));
             }
-            desc.store(os, null);
+            // Properties.store(Writer) does not escape characters outside ISO-8859-1, so drop the date line afterwards
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            desc.store(buffer, null);
+            String content = buffer.toString(StandardCharsets.ISO_8859_1.name());
+            os.write(content.substring(content.indexOf('\n') + 1).getBytes(StandardCharsets.ISO_8859_1));
         }
     }
 
