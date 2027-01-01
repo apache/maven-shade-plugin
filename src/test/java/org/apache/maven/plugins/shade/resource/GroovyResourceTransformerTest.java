@@ -18,16 +18,24 @@
  */
 package org.apache.maven.plugins.shade.resource;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Collections;
+import java.util.List;
 import java.util.Properties;
+import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.jar.JarInputStream;
 import java.util.jar.JarOutputStream;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 
 import org.apache.maven.plugins.shade.relocation.Relocator;
@@ -165,5 +173,42 @@ public class GroovyResourceTransformerTest {
         assertEquals("1.0", desc.getProperty("moduleVersion"));
         assertEquals("some.ext1,some.ext2", desc.getProperty("extensionClasses"));
         assertEquals("some.staticExt1,some.staticExt2", desc.getProperty("staticExtensionClasses"));
+    }
+
+    @Test
+    public void testNoDateComment() throws Exception {
+        String name = " \u6a21\u7d44 \u00e9 #!:= ";
+        GroovyResourceTransformer transformer = new GroovyResourceTransformer();
+        transformer.setExtModuleName(name);
+        transformer.processResource(
+                GroovyResourceTransformer.EXT_MODULE_NAME,
+                module("mod1", "1.0", "some.ext", "some.staticExt"),
+                Collections.<Relocator>emptyList(),
+                0);
+
+        ByteArrayOutputStream jar = new ByteArrayOutputStream();
+        try (JarOutputStream jos = new JarOutputStream(jar)) {
+            transformer.modifyOutputStream(jos);
+            jos.putNextEntry(new JarEntry("next"));
+        }
+
+        try (JarInputStream jis = new JarInputStream(new ByteArrayInputStream(jar.toByteArray()))) {
+            assertEquals(
+                    GroovyResourceTransformer.EXT_MODULE_NAME,
+                    jis.getNextJarEntry().getName());
+            List<String> lines = new BufferedReader(new InputStreamReader(jis, StandardCharsets.ISO_8859_1))
+                    .lines()
+                    .collect(Collectors.toList());
+            assertEquals(4, lines.size(), lines::toString);
+            assertTrue(lines.stream().noneMatch(line -> line.startsWith("#")), lines::toString);
+            assertEquals("next", jis.getNextJarEntry().getName());
+
+            Properties desc = new Properties();
+            desc.load(new StringReader(String.join("\n", lines)));
+            assertEquals(name, desc.getProperty("moduleName"));
+            assertEquals("1.0", desc.getProperty("moduleVersion"));
+            assertEquals("some.ext", desc.getProperty("extensionClasses"));
+            assertEquals("some.staticExt", desc.getProperty("staticExtensionClasses"));
+        }
     }
 }
