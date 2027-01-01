@@ -18,7 +18,7 @@
  */
 import groovy.xml.XmlParser
 
-File pomFile = new File(basedir, "target/dependency-reduced-pom.xml")
+File pomFile = new File(basedir, "target/shade/poms/dependency-reduced-pom.xml")
 assert pomFile.isFile()
 
 def ns = new groovy.xml.Namespace("http://maven.apache.org/POM/4.0.0")

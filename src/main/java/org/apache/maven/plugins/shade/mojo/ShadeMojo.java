@@ -26,6 +26,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.Writer;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -1421,6 +1422,11 @@ public class ShadeMojo extends AbstractMojo {
                 }
 
                 File f = dependencyReducedPomLocation;
+                Path parent = f.toPath().getParent();
+                if (parent != null && !Files.isDirectory(parent)) {
+                    Files.createDirectories(parent);
+                }
+
                 // MSHADE-225
                 // Works for now, maybe there's a better algorithm where no for-loop is required
                 if (loopCounter == 0) {
