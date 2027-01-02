@@ -868,6 +868,7 @@ public class ShadeMojo extends AbstractMojo {
     private File normalizeJdkHome(File home) throws MojoExecutionException {
         File candidate = home;
         if (!new File(candidate, "jmods").isDirectory()
+                && !new File(candidate, "lib/modules").isFile()
                 && candidate.getParentFile() != null
                 && new File(candidate.getParentFile(), "jmods").isDirectory()) {
             candidate = candidate.getParentFile();
