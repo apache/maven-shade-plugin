@@ -20,7 +20,9 @@ package org.apache.maven.plugins.shade;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -38,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 public class PlatformModuleIndexTest {
     @TempDir
@@ -88,6 +91,62 @@ public class PlatformModuleIndexTest {
         PlatformModuleIndex index = new PlatformModuleIndex(jdkHome);
 
         assertEquals(singletonSortedSet("java.xml"), index.findOwners("javax/xml/parsers/Parser", 9));
+    }
+
+    @Test
+    public void indexesSelectedRuntimeImageWithoutJmods() throws Exception {
+        File javaHome = new File(System.getProperty("java.home"));
+        File bin = new File(javaHome, "bin");
+        String executableSuffix = File.separatorChar == '\\' ? ".exe" : "";
+        File jlink = new File(bin, "jlink" + executableSuffix);
+        assumeTrue(jlink.isFile() && new File(javaHome, "jmods/java.sql.jmod").isFile());
+        int release = Integer.parseInt(System.getProperty("java.specification.version"));
+        assumeTrue(release > 9);
+
+        Path image = temporaryFolder.toPath().resolve("image");
+        runTool(
+                temporaryFolder.toPath().resolve("jlink.log"),
+                jlink.getAbsolutePath(),
+                "--add-modules",
+                "java.base",
+                "--output",
+                image.toString());
+        assertFalse(Files.exists(image.resolve("jmods")));
+        try (JarOutputStream output = new JarOutputStream(Files.newOutputStream(image.resolve("lib/ct.sym")))) {
+            writeEmptyEntry(output, "9/java.sql/module-info.sig");
+            writeEmptyEntry(output, "9/java.sql/java/sql/Connection.sig");
+        }
+
+        // A separate VM releases the image's memory mapping before the temporary files are deleted on Windows.
+        runTool(
+                temporaryFolder.toPath().resolve("index.log"),
+                new File(bin, "java" + executableSuffix).getAbsolutePath(),
+                "-cp",
+                System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
+                PlatformModuleIndexTest.class.getName(),
+                image.toString(),
+                Integer.toString(release));
+    }
+
+    private static void runTool(Path log, String... command) throws Exception {
+        Process process = new ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .redirectOutput(log.toFile())
+                .start();
+        assertEquals(0, process.waitFor(), new String(Files.readAllBytes(log), StandardCharsets.UTF_8));
+    }
+
+    public static void main(String[] args) throws Exception {
+        PlatformModuleIndex index = new PlatformModuleIndex(new File(args[0]));
+        int release = Integer.parseInt(args[1]);
+        assertEquals(release, index.getRelease());
+        assertTrue(index.hasModule("java.base", release));
+        assertEquals(singletonSortedSet("java.base"), index.findOwners("java/lang/Object", release));
+        assertTrue(index.findOwners("module-info", release).isEmpty());
+        assertFalse(index.hasModule("java.sql", release));
+        assertTrue(index.findOwners("java/sql/Connection", release).isEmpty());
+        assertTrue(index.hasModule("java.sql", 9));
+        assertEquals(singletonSortedSet("java.sql"), index.findOwners("java/sql/Connection", 9));
     }
 
     @Test

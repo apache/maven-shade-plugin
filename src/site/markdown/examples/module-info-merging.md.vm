@@ -137,7 +137,8 @@ An embedded automatic module has no descriptor from which requirements can be co
 its retained, relocated bytecode and adds ordinary requirements for referenced classes owned by external modules.
 External dependency ownership is resolved from the project's complete resolved Java dependency hull, including
 archives excluded from the shaded output. Non-archive dependencies are ignored. Platform ownership is resolved exactly
-for each effective release from the selected JDK's `ct.sym` and `jmods` data.
+for each effective release from the selected JDK. The plugin reads historical releases from `lib/ct.sym` and the
+JDK's own release from `jmods` or, when JMOD files are unavailable, the runtime image (`lib/modules`).
 
 By default, analysis uses the JDK toolchain selected for the build, falling back to the JDK running Maven. A different
 JDK can be selected with `moduleInfo.analysisJdkToolchain` using the same requirement keys as `jdkToolchain` in the

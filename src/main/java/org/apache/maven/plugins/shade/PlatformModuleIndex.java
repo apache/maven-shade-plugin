@@ -21,16 +21,27 @@ package org.apache.maven.plugins.shade;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.ProviderNotFoundException;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.ServiceConfigurationError;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.stream.Stream;
 
 import org.apache.maven.plugin.MojoExecutionException;
 import org.objectweb.asm.ClassReader;
@@ -60,8 +71,13 @@ final class PlatformModuleIndex {
 
     PlatformModuleIndex(File jdkHome) throws MojoExecutionException {
         this.jdkHome = normalizeJdkHome(jdkHome);
-        this.release = readCurrentRelease();
-        readCurrentReleaseClasses();
+        File javaBase = new File(this.jdkHome, "jmods/java.base.jmod");
+        if (javaBase.isFile()) {
+            this.release = readJmodRelease(javaBase);
+            readJmodClasses();
+        } else {
+            this.release = readRuntimeImage();
+        }
         readHistoricalReleases();
     }
 
@@ -83,11 +99,7 @@ final class PlatformModuleIndex {
                 .contains(module);
     }
 
-    private int readCurrentRelease() throws MojoExecutionException {
-        File javaBase = new File(new File(jdkHome, "jmods"), "java.base.jmod");
-        if (!javaBase.isFile()) {
-            throw invalidJdk("missing jmods/java.base.jmod");
-        }
+    private int readJmodRelease(File javaBase) throws MojoExecutionException {
         try (JarFile jmod = new JarFile(javaBase)) {
             JarEntry descriptor = jmod.getJarEntry("classes/module-info.class");
             if (descriptor == null) {
@@ -98,6 +110,57 @@ final class PlatformModuleIndex {
             }
         } catch (IOException | IllegalArgumentException e) {
             throw new MojoExecutionException("Cannot read the module-info analysis JDK at " + jdkHome, e);
+        }
+    }
+
+    private int readRuntimeImage() throws MojoExecutionException {
+        if (!new File(jdkHome, "lib/modules").isFile()) {
+            throw invalidJdk("missing jmods/java.base.jmod and lib/modules");
+        }
+        File jrtFs = new File(jdkHome, "lib/jrt-fs.jar");
+        if (!jrtFs.isFile()) {
+            throw invalidJdk("missing lib/jrt-fs.jar");
+        }
+        // The provider on modular runtimes uses java.home to open the selected image.
+        // The provider JAR also lets a Java 8 runtime open it.
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {jrtFs.toURI().toURL()}, null);
+                FileSystem image = FileSystems.newFileSystem(
+                        URI.create("jrt:/"),
+                        Collections.singletonMap("java.home", jdkHome.getAbsolutePath()),
+                        loader)) {
+            Path moduleRoot = image.getPath("/modules");
+            int currentRelease;
+            try (InputStream input = Files.newInputStream(moduleRoot.resolve("java.base/module-info.class"))) {
+                currentRelease = classRelease(new ClassReader(input).readShort(6));
+            }
+            readRuntimeImageClasses(moduleRoot, currentRelease);
+            return currentRelease;
+        } catch (IOException
+                | UncheckedIOException
+                | IllegalArgumentException
+                | ProviderNotFoundException
+                | ServiceConfigurationError e) {
+            throw new MojoExecutionException("Cannot read the runtime image for module-info analysis at " + jdkHome, e);
+        }
+    }
+
+    private void readRuntimeImageClasses(Path moduleRoot, int currentRelease) throws IOException {
+        try (Stream<Path> paths = Files.walk(moduleRoot)) {
+            paths.filter(path -> path.toString().endsWith(".class"))
+                    .map(moduleRoot::relativize)
+                    .forEach(path -> {
+                        String module = path.getName(0).toString();
+                        String classFile = path.subpath(1, path.getNameCount()).toString();
+                        if ("module-info.class".equals(classFile)) {
+                            modules.computeIfAbsent(currentRelease, key -> new TreeSet<>())
+                                    .add(module);
+                        } else {
+                            addOwner(
+                                    currentRelease,
+                                    classFile.substring(0, classFile.length() - ".class".length()),
+                                    module);
+                        }
+                    });
         }
     }
 
@@ -251,7 +314,7 @@ final class PlatformModuleIndex {
         }
     }
 
-    private void readCurrentReleaseClasses() throws MojoExecutionException {
+    private void readJmodClasses() throws MojoExecutionException {
         File jmods = new File(jdkHome, "jmods");
         File[] files = jmods.listFiles((directory, name) -> name.endsWith(".jmod"));
         if (files == null || files.length == 0) {
@@ -306,6 +369,7 @@ final class PlatformModuleIndex {
     private static File normalizeJdkHome(File configured) {
         File home = configured == null ? new File(System.getProperty("java.home")) : configured;
         if (!new File(home, "jmods").isDirectory()
+                && !new File(home, "lib/modules").isFile()
                 && home.getParentFile() != null
                 && new File(home.getParentFile(), "jmods").isDirectory()) {
             return home.getParentFile();
